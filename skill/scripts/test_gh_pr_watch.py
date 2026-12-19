@@ -3052,6 +3052,27 @@ class CodexGateReactionTests(unittest.TestCase):
         self.assertTrue(gate["reviewing"])
         self.assertEqual(gate["status"], "unknown")
 
+    def test_clean_receipt_after_stale_eyes_reaction_clears_reviewing(self):
+        head = "0c5aaab638c61d6f1f5858416a77eff32028bcb7"
+        reactions = [{
+            "content": "eyes",
+            "user": {"login": "chatgpt-codex-connector[bot]"},
+            "created_at": "2026-12-19T12:15:16Z",
+        }]
+        receipt = {
+            "user": {"login": "chatgpt-codex-connector[bot]"},
+            "created_at": "2026-12-19T12:16:48Z",
+            "updated_at": "2026-12-19T12:16:48Z",
+            "body": f"<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues.\n\n**Reviewed commit:** `{head[:10]}`\n",
+        }
+        pr = {"repo": "owner/repo", "number": 25, "head_sha": head}
+        with patch.object(watch, "get_pr_issue_reactions", return_value=reactions), \
+                patch.object(watch, "gh_api_list_paginated", return_value=[receipt]):
+            gate = watch.collect_codex_gate(pr)
+        self.assertTrue(gate["head_reviewed"])
+        self.assertFalse(gate["reviewing"])
+        self.assertEqual(gate["status"], "idle")
+
     def test_unknown_gate_emits_wait_codex_instead_of_idle(self):
         pr = {"closed": False, "merged": False, "mergeable": "MERGEABLE",
               "merge_state_status": "CLEAN", "review_decision": ""}

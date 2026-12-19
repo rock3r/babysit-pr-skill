@@ -1705,6 +1705,39 @@ def classify_codex_review_status(status_text):
     return "failed"
 
 
+def latest_codex_clean_review_time(issue_comments, head_sha):
+    """Timestamp of the newest clean Codex receipt for head_sha, if any."""
+    times = []
+    for comment in issue_comments or []:
+        if not isinstance(comment, dict):
+            continue
+        clean_sha = codex_clean_review_commit(comment)
+        if not clean_sha or not _codex_sha_matches_head(head_sha, clean_sha):
+            continue
+        ts = parse_github_time_seconds(comment.get("created_at"))
+        if ts is not None:
+            times.append(ts)
+    return max(times) if times else None
+
+
+def latest_codex_eyes_reaction_time(reactions):
+    """Timestamp of the newest Codex eyes reaction, if any."""
+    if not isinstance(reactions, list):
+        return None
+    times = []
+    for reaction in reactions:
+        if not isinstance(reaction, dict):
+            continue
+        if str(reaction.get("content") or "") != "eyes":
+            continue
+        if not is_codex_bot_login(extract_login(reaction.get("user"))):
+            continue
+        ts = parse_github_time_seconds(reaction.get("created_at"))
+        if ts is not None:
+            times.append(ts)
+    return max(times) if times else None
+
+
 def collect_codex_gate(pr):
     """Codex's review state for the PR: the 👀 reaction plus proof of a review of the head."""
     reactions = get_pr_issue_reactions(pr["repo"], pr["number"])
@@ -1714,6 +1747,14 @@ def collect_codex_gate(pr):
         codex_gate.update(summarize_codex_head_review(issue_comments, pr["head_sha"]))
         if str(codex_gate.get("head_status") or "") == "running":
             codex_gate.update(summarize_codex_running_metadata(reactions, issue_comments, pr["head_sha"]))
+        # Codex can leave its 👀 reaction behind after posting a clean receipt for the same head.
+        # A receipt created after the reaction proves the review finished; don't block on the stale eye.
+        clean_at = latest_codex_clean_review_time(issue_comments, pr["head_sha"])
+        eyes_at = latest_codex_eyes_reaction_time(reactions)
+        if clean_at is not None and eyes_at is not None and clean_at >= eyes_at:
+            codex_gate["reviewing"] = False
+            if codex_gate.get("status") == "in_progress":
+                codex_gate["status"] = "idle"
     except GhCommandError:
         # Without the summary comment we cannot prove the head was reviewed: treat as unknown.
         codex_gate.update({"status": "unknown", "active": True, "head_reviewed": False, "head_status": "none"})
